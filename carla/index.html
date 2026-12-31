@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Saúde Becker</title>
   <meta name="robots" content="noindex">
+  <meta name="app-version" content="0.5.31">
   <meta name="theme-color" content="#0F5FD7">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -13,8 +14,9 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
   <style>
-    html, body { margin: 0; height: 100%; background: #0F5FD7; overflow: hidden; overscroll-behavior: none; }
-    #composeRoot { position: fixed; inset: 0; }
+    /* Opened from the Home Screen, the iPhone writes its clock in white over the top of the page: that strip stays dark and the app starts below it. */
+    html, body { margin: 0; height: 100%; background: #0D1D42; overflow: hidden; overscroll-behavior: none; }
+    #composeRoot { position: fixed; inset: env(safe-area-inset-top, 0px) 0 0 0; }
     #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font: 16px -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
   </style>
   <script>
@@ -52,6 +54,6 @@
       }
     })();
   </script>
-  <script src="app.js"></script>
+  <script src="app.js?v=0.5.31"></script>
 </body>
 </html>
