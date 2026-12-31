@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Saúde Becker</title>
   <meta name="robots" content="noindex">
-  <meta name="app-version" content="0.5.31">
+  <meta name="app-version" content="0.5.32">
   <meta name="theme-color" content="#0F5FD7">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -17,7 +17,11 @@
     /* Opened from the Home Screen, the iPhone writes its clock in white over the top of the page: that strip stays dark and the app starts below it. */
     html, body { margin: 0; height: 100%; background: #0D1D42; overflow: hidden; overscroll-behavior: none; }
     #composeRoot { position: fixed; inset: env(safe-area-inset-top, 0px) 0 0 0; }
-    #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font: 16px -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
+    #loading { position: fixed; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0D1D42; color: #fff; font: 16px/1.4 -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
+    #loading p { margin: 0 0 16px; max-width: 320px; }
+    #loading button { font: 600 17px -apple-system, system-ui, sans-serif; min-height: 48px; padding: 0 24px; border: 0; border-radius: 24px; background: #fff; color: #0D1D42; }
+    #loading small { margin-top: 24px; opacity: .8; }
+    #loading [hidden] { display: none; }
   </style>
   <script>
     // Google's login window. The token stays in the app's memory, is read-only, and is never written anywhere.
@@ -38,22 +42,93 @@
 </head>
 <body>
   <div id="composeRoot"></div>
-  <div id="loading">Carregando…</div>
+  <div id="loading" role="status">
+    <p id="loadingText">Carregando…</p>
+    <button id="loadingRetry" type="button" hidden>Tentar novamente</button>
+    <small>Saúde Becker · 0.5.32</small>
+  </div>
   <script>
-    // The app draws inside a shadow root; the message leaves as soon as it appears.
+    // Nothing here may hold the page: until a page is fully read, Safari shows it white. So app.js is asked for only after this
+    // message is on screen, and the message leaves only when the app has really drawn. Plain old JavaScript, for any iOS.
     (function () {
-      var original = Element.prototype.attachShadow;
-      Element.prototype.attachShadow = function (options) {
-        var root = original.call(this, options);
-        var box = document.getElementById('loading');
-        if (box) box.remove();
-        return root;
-      };
-      if (typeof WebAssembly === 'undefined' || !WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 95, 1, 120, 0]))) {
-        document.getElementById('loading').textContent = 'Este aparelho precisa de um iOS mais novo para abrir o app.';
+      var box = document.getElementById('loading'), text = document.getElementById('loadingText'), button = document.getElementById('loadingRetry');
+      var drawn = false, failed = false, lost = false;
+      function show(message) {
+        text.textContent = message;
+        button.hidden = false;
+        box.style.display = '';
       }
+      function fail(message) {
+        if (failed) return;
+        failed = true;
+        show(message || 'Algo não carregou. Confira a internet e toque em Tentar novamente.');
+      }
+      function reload() { location.replace(location.pathname + '?r=' + Date.now()); }
+      button.onclick = reload;
+      function appDrew() {
+        if (drawn) return;
+        drawn = true;
+        if (!lost) box.style.display = 'none';
+      }
+
+      // Before the first drawing, any error means the app will not open. After it, the app handles its own.
+      window.addEventListener('error', function (e) {
+        if (!drawn && e.filename && e.filename.indexOf(location.origin + location.pathname.replace(/[^\/]*$/, '')) === 0) fail();
+      });
+      window.addEventListener('unhandledrejection', function () { if (!drawn) fail(); });
+      setTimeout(function () { if (!drawn && !failed) show('Ainda carregando. A internet parece lenta: aguarde mais um pouco ou toque em Tentar novamente.'); }, 20000);
+
+      // The app draws with WebGL. The iPhone may take it back, mostly while the app is in the background, and the screen would stay empty.
+      function contextLost() {
+        var again = false;
+        try {
+          again = Date.now() - Number(sessionStorage.getItem('saudeReload') || 0) < 60000;
+          if (!again) sessionStorage.setItem('saudeReload', String(Date.now()));
+        } catch (e) { again = true; }
+        lost = true;
+        show('O iPhone fechou a tela do app para liberar memória. Toque em Tentar novamente.');
+        if (again) return;
+        if (!document.hidden) { reload(); return; }
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) reload(); });
+      }
+      var original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type) {
+        var context = original.apply(this, arguments);
+        if (type !== 'webgl2') return context;
+        if (!context) { fail('Este aparelho não conseguiu abrir a tela do app. Feche outros apps e toque em Tentar novamente.'); return context; }
+        if (this.saudeWatched) return context;
+        this.saudeWatched = true;
+        this.addEventListener('webglcontextlost', contextLost);
+        ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'].forEach(function (name) {
+          var draw = context[name];
+          context[name] = function () {
+            var result = draw.apply(context, arguments);
+            delete context[name];
+            if (!drawn) requestAnimationFrame(appDrew);
+            return result;
+          };
+        });
+        return context;
+      };
+
+      if (typeof WebAssembly === 'undefined' || !WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 95, 1, 120, 0]))) {
+        failed = true;
+        text.textContent = 'Este aparelho precisa de um iOS mais novo para abrir o app. Atualize em Ajustes, Geral, Atualização de Software.';
+        return;
+      }
+      var tries = 0;
+      function start() {
+        var app = document.createElement('script');
+        app.src = 'app.js?v=0.5.32' + (tries ? '&r=' + Date.now() : '');
+        app.onerror = function () { if (tries++ < 2) setTimeout(start, 1500); else fail(); };
+        document.body.appendChild(app);
+      }
+      // Two frames: the first paints the message.
+      var started = false;
+      function once() { if (!started) { started = true; start(); } }
+      requestAnimationFrame(function () { requestAnimationFrame(once); });
+      setTimeout(once, 500);
     })();
   </script>
-  <script src="app.js?v=0.5.31"></script>
 </body>
 </html>
