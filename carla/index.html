@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Saúde Becker</title>
   <meta name="robots" content="noindex">
-  <meta name="app-version" content="0.5.32">
+  <meta name="app-version" content="0.5.33">
   <meta name="theme-color" content="#0F5FD7">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -20,6 +20,7 @@
     #loading { position: fixed; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0D1D42; color: #fff; font: 16px/1.4 -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
     #loading p { margin: 0 0 16px; max-width: 320px; }
     #loading button { font: 600 17px -apple-system, system-ui, sans-serif; min-height: 48px; padding: 0 24px; border: 0; border-radius: 24px; background: #fff; color: #0D1D42; }
+    #loading button + button { margin-top: 12px; background: transparent; color: #fff; border: 1px solid #fff; }
     #loading small { margin-top: 24px; opacity: .8; }
     #loading [hidden] { display: none; }
   </style>
@@ -45,26 +46,37 @@
   <div id="loading" role="status">
     <p id="loadingText">Carregando…</p>
     <button id="loadingRetry" type="button" hidden>Tentar novamente</button>
-    <small>Saúde Becker · 0.5.32</small>
+    <button id="loadingShow" type="button" hidden>Mostrar o app assim mesmo</button>
+    <small>Saúde Becker · 0.5.33<span id="loadingCode"></span></small>
   </div>
   <script>
     // Nothing here may hold the page: until a page is fully read, Safari shows it white. So app.js is asked for only after this
     // message is on screen, and the message leaves only when the app has really drawn. Plain old JavaScript, for any iOS.
     (function () {
-      var box = document.getElementById('loading'), text = document.getElementById('loadingText'), button = document.getElementById('loadingRetry');
+      var box = document.getElementById('loading'), text = document.getElementById('loadingText'), button = document.getElementById('loadingRetry'), peek = document.getElementById('loadingShow'), codeText = document.getElementById('loadingCode');
       var drawn = false, failed = false, lost = false;
-      function show(message) {
+      // Where the opening is. It is only shown on screen, for a photo; nothing is sent anywhere.
+      // SB-01 app.js did not arrive; SB-02 app.js arrived and the app did not start; SB-03 it started and drew nothing;
+      // SB-04 error while opening; SB-05 no WebGL; SB-06 the iPhone took the screen back; SB-07 iOS too old or WebAssembly turned off.
+      var stage = 'SB-01';
+      function code(value) {
+        var safari = /Version\/([\d.]+)/.exec(navigator.userAgent);
+        codeText.textContent = ' · ' + value + (safari ? ' · Safari ' + safari[1] : '');
+      }
+      function show(message, value) {
         text.textContent = message;
+        code(value || stage);
         button.hidden = false;
         box.style.display = '';
       }
-      function fail(message) {
+      function fail(message, value) {
         if (failed) return;
         failed = true;
-        show(message || 'Algo não carregou. Confira a internet e toque em Tentar novamente.');
+        show(message || 'Algo não carregou. Confira a internet e toque em Tentar novamente.', value || 'SB-04');
       }
       function reload() { location.replace(location.pathname + '?r=' + Date.now()); }
       button.onclick = reload;
+      peek.onclick = function () { box.style.display = 'none'; };
       function appDrew() {
         if (drawn) return;
         drawn = true;
@@ -76,7 +88,18 @@
         if (!drawn && e.filename && e.filename.indexOf(location.origin + location.pathname.replace(/[^\/]*$/, '')) === 0) fail();
       });
       window.addEventListener('unhandledrejection', function () { if (!drawn) fail(); });
-      setTimeout(function () { if (!drawn && !failed) show('Ainda carregando. A internet parece lenta: aguarde mais um pouco ou toque em Tentar novamente.'); }, 20000);
+// The message never stays as "Carregando…" for good: at 12 s it offers to try again, and at 45 s it says that it did not open.
+      setTimeout(function () { if (!drawn && !failed) show('Ainda carregando. A internet parece lenta: aguarde mais um pouco ou toque em Tentar novamente.'); }, 12000);
+      setTimeout(function () { if (!drawn) fail('O app não abriu neste aparelho. Toque em Tentar novamente. Se repetir, mande uma foto desta tela.', stage); }, 45000);
+      function watchDrawing() {
+        if (stage === 'SB-03') return;
+        stage = 'SB-03';
+        setTimeout(function () {
+          if (drawn || failed) return;
+          fail('O app abriu, mas não conseguiu desenhar a tela neste iPhone. Toque em Tentar novamente. Se repetir, mande uma foto desta tela.', stage);
+          peek.hidden = false;
+        }, 8000);
+      }
 
       // The app draws with WebGL. The iPhone may take it back, mostly while the app is in the background, and the screen would stay empty.
       function contextLost() {
@@ -86,7 +109,7 @@
           if (!again) sessionStorage.setItem('saudeReload', String(Date.now()));
         } catch (e) { again = true; }
         lost = true;
-        show('O iPhone fechou a tela do app para liberar memória. Toque em Tentar novamente.');
+        show('O iPhone fechou a tela do app para liberar memória. Toque em Tentar novamente.', 'SB-06');
         if (again) return;
         if (!document.hidden) { reload(); return; }
         document.addEventListener('visibilitychange', function () { if (!document.hidden) reload(); });
@@ -95,32 +118,41 @@
       HTMLCanvasElement.prototype.getContext = function (type) {
         var context = original.apply(this, arguments);
         if (type !== 'webgl2') return context;
-        if (!context) { fail('Este aparelho não conseguiu abrir a tela do app. Feche outros apps e toque em Tentar novamente.'); return context; }
+        if (!context) { fail('Este aparelho não conseguiu abrir a tela do app. Feche outros apps e toque em Tentar novamente.', 'SB-05'); return context; }
         if (this.saudeWatched) return context;
         this.saudeWatched = true;
+        watchDrawing();
         this.addEventListener('webglcontextlost', contextLost);
-        ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'].forEach(function (name) {
-          var draw = context[name];
-          context[name] = function () {
-            var result = draw.apply(context, arguments);
-            delete context[name];
-            if (!drawn) requestAnimationFrame(appDrew);
-            return result;
-          };
-        });
+        function watch(owner, names) {
+          names.forEach(function (name) {
+            var draw = owner[name];
+            if (!draw) return;
+            owner[name] = function () {
+              var result = draw.apply(owner, arguments);
+              delete owner[name];
+              if (!drawn) requestAnimationFrame(appDrew);
+              return result;
+            };
+          });
+        }
+        watch(context, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']);
+        var extra = context.getExtension('WEBGL_draw_instanced_base_vertex_base_instance');
+        if (extra) watch(extra, ['drawArraysInstancedBaseInstanceWEBGL', 'drawElementsInstancedBaseVertexBaseInstanceWEBGL']);
         return context;
       };
 
       if (typeof WebAssembly === 'undefined' || !WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 95, 1, 120, 0]))) {
         failed = true;
         text.textContent = 'Este aparelho precisa de um iOS mais novo para abrir o app. Atualize em Ajustes, Geral, Atualização de Software.';
+        code('SB-07');
         return;
       }
       var tries = 0;
       function start() {
         var app = document.createElement('script');
-        app.src = 'app.js?v=0.5.32' + (tries ? '&r=' + Date.now() : '');
-        app.onerror = function () { if (tries++ < 2) setTimeout(start, 1500); else fail(); };
+        app.src = 'app.js?v=0.5.33' + (tries ? '&r=' + Date.now() : '');
+        app.onload = function () { if (stage === 'SB-01') stage = 'SB-02'; };
+        app.onerror = function () { if (tries++ < 2) setTimeout(start, 1500); else fail(null, 'SB-01'); };
         document.body.appendChild(app);
       }
       // Two frames: the first paints the message.
